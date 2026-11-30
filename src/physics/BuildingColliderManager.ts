@@ -2,6 +2,8 @@ import type { Map as MapboxMap } from 'mapbox-gl'
 import type * as RapierNS from '@dimforge/rapier3d-compat'
 import { extrudePolygon, featureKey, type Ring, type ExtrudedMesh } from './buildingGeometry'
 
+
+
 export type RapierModule = typeof RapierNS
 export type LngLat = [number, number]
 
@@ -228,12 +230,6 @@ this.map.off('idle', this.onIdle)
 private lastFocus: [number, number] | null = null
 private dirty = true
 
-private readonly onMapChange = (): void => {
-  this.dirty = true   // new tiles may have loaded
-  this.schedule()
-}
-
-
 
 update(force = false): { added: number; removed: number } {
   if (this.disposed) return { added: 0, removed: 0 }
@@ -254,7 +250,7 @@ update(force = false): { added: number; removed: number } {
   const t0 = performance.now()
   const added = this.acquire(fx, fz)
   const ms = performance.now() - t0
-console.log('acquire ms', ms.toFixed(2), 'added', added, 'index', this.index?.length, 'colliders', this.handles.size)
+//console.log('acquire ms', ms.toFixed(2), 'added', added, 'index', this.index?.length, 'colliders', this.handles.size)
   return { added, removed }
 }
 
@@ -324,19 +320,43 @@ private readonly halfLength = 60
 private readonly halfWidth = 10
 private readonly releaseMargin = 20 // metres beyond the add area before removing
 
+private readonly halfWidth = 2
+private rotation = 0 // radians, same convention as three's group.rotation.y
+
+setCrossRotation(rad: number): void {
+  if (Math.abs(rad - this.rotation) < 0.02) return // avoid thrash
+  this.rotation = rad
+  this.dirty = true
+  this.schedule()
+}
+
+
+
+
 
 private inCross(b: Bounds, fx: number, fz: number, margin = 0): boolean {
   const hl = this.halfLength + margin
   const hw = this.halfWidth + margin
-  const inH =
-    b.maxX >= fx - hl && b.minX <= fx + hl &&
-    b.maxZ >= fz - hw && b.minZ <= fz + hw
-  const inV =
-    b.maxX >= fx - hw && b.minX <= fx + hw &&
-    b.maxZ >= fz - hl && b.minZ <= fz + hl
+
+  // building centre and half extents
+  const dx = (b.minX + b.maxX) / 2 - fx
+  const dz = (b.minZ + b.maxZ) / 2 - fz
+  const hx = (b.maxX - b.minX) / 2
+  const hz = (b.maxZ - b.minZ) / 2
+
+  // world -> cross-local (inverse of rotation about Y)
+  const c = Math.cos(this.rotation), s = Math.sin(this.rotation)
+  const lx = dx * c - dz * s
+  const lz = dx * s + dz * c
+
+  // conservative half extents of the rotated box
+  const ex = hx * Math.abs(c) + hz * Math.abs(s)
+  const ez = hx * Math.abs(s) + hz * Math.abs(c)
+
+  const inH = Math.abs(lx) <= hl + ex && Math.abs(lz) <= hw + ez
+  const inV = Math.abs(lx) <= hw + ex && Math.abs(lz) <= hl + ez
   return inH || inV
 }
-
 
 
 
@@ -457,7 +477,7 @@ for (const e of this.index!) {
 //console.log('cands', cands.length)
     if (cands.length > budget && budget > 0) this.schedule() // more waiting, run another pass
     return added
-  }mie
+  }
 
 
 

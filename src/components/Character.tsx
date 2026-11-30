@@ -39,7 +39,7 @@ useEffect(() => {
     if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.current.back = down
     if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.current.left = down
     if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.current.right = down
-    invalidate() // request a frame when a key changes
+    //invalidate() // request a frame when a key changes
     map?.triggerRepaint() // wake the render loop
   }
   const down = (e: KeyboardEvent) => set(e, true)
@@ -148,7 +148,7 @@ const tmp = useRef(new THREE.Vector3())
 
 return (
   <>
-    <RigidBody ref={bodyRef} position={[80, 0, 0]} colliders={false} enabledRotations={[false, false, false]}>
+    <RigidBody ref={bodyRef} position={[0, 50, 0]} colliders={false} enabledRotations={[false, false, false]}>
       <CapsuleCollider args={[0.5, 0.35]} position={[0, 0.85, 0]} />
 
       {/* original: child of the RigidBody */}

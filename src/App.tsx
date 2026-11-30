@@ -1,7 +1,7 @@
 import Map from 'react-map-gl/mapbox'
-import { Suspense, useRef, useState, useEffect,useCallback } from 'react'
+import { Suspense, useRef, useState, useEffect, useCallback, useMemo } from 'react'
 import { Canvas, Coordinates, coordsToVector3 } from 'react-three-map'
-import { Physics, RigidBody, CuboidCollider } from '@react-three/rapier'
+import { Physics, RigidBody, CuboidCollider, useAfterPhysicsStep } from '@react-three/rapier'
 import type { Map as MapboxMap } from 'mapbox-gl'
 import BuildingColliders from './physics/BuildingColliders'
 import type { BuildingColliderManager } from './physics/BuildingColliderManager'
@@ -9,16 +9,86 @@ import Character from './components/Character'
 import { Perf } from 'r3f-perf'
 import Compass from './Compass'
 import FirstPersonCamera from './components/FirstPersonCamera'
-
+import CrossOverlay from './components/CrossOverlay'
+import { saveClickedBuilding, loadClickedBuildings, buildingKey } from './saves'
 import { useFrame } from '@react-three/fiber'
 
 
 
 import { useControls } from 'leva'
 
+import mapboxgl from 'mapbox-gl'
 
+
+import { Canvas as FiberCanvas, useThree } from '@react-three/fiber'
+import { EffectComposer, Noise, Glitch, Vignette, ToneMapping } from '@react-three/postprocessing'
+import { BlendFunction, GlitchMode, ToneMappingMode } from 'postprocessing'
+import * as THREE from 'three'
+
+function MapQuad({ map }: { map: MapboxMap }) {
+  const invalidate = useThree((s) => s.invalidate)
+  const viewport = useThree((s) => s.viewport)
+  const tex = useMemo(() => {
+    const t = new THREE.CanvasTexture(map.getCanvas())
+    t.colorSpace = THREE.SRGBColorSpace
+    return t
+  }, [map])
+
+  useEffect(() => {
+    const onRender = () => {
+      tex.needsUpdate = true
+      invalidate()
+    }
+    map.on('render', onRender)
+    return () => { map.off('render', onRender) }
+  }, [map, tex, invalidate])
+
+  return (
+    <mesh scale={[viewport.width, viewport.height, 1]}>
+      <planeGeometry args={[1, 1]} />
+      <meshBasicMaterial map={tex} toneMapped={false} />
+    </mesh>
+  )
+}
+
+function PostFX({ map, effect }: { map: MapboxMap; effect: string }) {
+  return (
+    <FiberCanvas
+      orthographic
+      frameloop={effect === 'glitch' ? 'always' : 'demand'}
+      camera={{ position: [0, 0, 1], near: 0, far: 10 }}
+      style={{ position: 'absolute', inset: 0, zIndex: 1, pointerEvents: 'none' }}
+    >
+      <MapQuad map={map} />
+
+      {effect === 'noise' && (
+        <EffectComposer key="noise">
+          <Noise opacity={0.4} blendFunction={BlendFunction.OVERLAY} />
+        </EffectComposer>
+      )}
+      {effect === 'glitch' && (
+        <EffectComposer key="glitch">
+          <Glitch mode={GlitchMode.SPORADIC} delay={[1.5, 3.5]} duration={[0.2, 0.6]} strength={[0.3, 1]} />
+        </EffectComposer>
+      )}
+      {effect === 'vignette' && (
+        <EffectComposer key="vignette">
+          <Vignette offset={0.3} darkness={0.7} />
+        </EffectComposer>
+      )}
+      {effect === 'tone mapping' && (
+        <EffectComposer key="tone">
+          <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+        </EffectComposer>
+      )}
+    </FiberCanvas>
+  )
+}
+
+
+const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN as string
 const TOKEN = import.meta.env.VITE_MAPBOX_TOKEN
-const ORIGIN: [number, number] = [-73.9857, 40.7484]
+const ORIGIN: [number, number] = [-73.98475032704127, 40.7484]
 
 
 
@@ -138,13 +208,44 @@ function LoadingOverlay({ loaded }: { loaded: boolean }) {
 }
 
 
+
+
+
+
+
+
+
+
+function StepCounter() {
+  const steps = useRef(0)
+  const frames = useRef(0)
+  useAfterPhysicsStep(() => { steps.current++ })
+  useFrame(() => { frames.current++ })
+  useEffect(() => {
+    const id = setInterval(() => {
+      console.log(`physics steps/sec: ${steps.current}  frames/sec: ${frames.current}`)
+      steps.current = 0
+      frames.current = 0
+    }, 1000)
+    return () => clearInterval(id)
+  }, [])
+  return null
+}
+
+
+
+
+
+
+
+
+
+
 export default function App() {
   const managerRef = useRef<BuildingColliderManager | null>(null)
   const [map, setMap] = useState<MapboxMap | null>(null)
 
-  const [shown, setShown] = useState<
-    { key: string; x: number; z: number; vertices: Float32Array; indices: Uint32Array }[]
-  >([])
+
 
   const [origin, setOrigin] = useState<[number, number]>(ORIGIN)
   const [ready, setReady] = useState(true)
@@ -179,7 +280,7 @@ useEffect(() => {
   console.log('1 jump start')
   managerRef.current?.dispose()
   managerRef.current = null
-  setShown([])
+ // setShown([])
   setReady(false)
   map.jumpTo({ center: [lng, lat], zoom: 17.5, pitch: 55 })
   map.once('idle', () => {
@@ -209,7 +310,7 @@ useEffect(() => {
     calls++
     if (traces < 6) {
       traces++
- //     console.log('caller:', new Error().stack)
+      console.log('caller:', new Error().stack)
     }
     original()
   }
@@ -220,7 +321,8 @@ useEffect(() => {
   map.on('render', onRender)
 
   const id = setInterval(() => {
-  //  console.log(`renders/sec: ${renders}  triggerRepaint/sec: ${calls}`)
+  
+  //console.log(`renders/sec: ${renders}  triggerRepaint/sec: ${calls}`)
     renders = 0
     calls = 0
   }, 1000)
@@ -228,7 +330,14 @@ useEffect(() => {
   // --- your click handler ---
   const onClick = (e: any) => {
     const hit = map.queryRenderedFeatures(e.point, { layers: ['3d-buildings'] })[0]
-    console.log('click', 'hit?', !!hit, 'id', hit?.id, 'manager?', !!managerRef.current)
+
+if (!hit) return
+
+new mapboxgl.Popup()
+  .setLngLat(e.lngLat)
+.setText(`Height: ${hit.properties?.height} meters`)
+  .addTo(map)
+//   console.log('click', 'hit?', !!hit, 'id', hit?.id, 'manager?', !!managerRef.current)
     if (hit?.id != null) console.log(managerRef.current?.pick(hit.id))
   }
   map.on('click', onClick)
@@ -244,29 +353,96 @@ useEffect(() => {
 
 
 
-const renderCount = useRef(0)
-renderCount.current++
-const addCount = useRef(0)
 
-const removeCount = useRef(0)
-const prev = useRef<any>({})
 
-const now = { map, shown, origin, ready, firstPerson }
-const changed = Object.keys(now).filter((k) => (now as any)[k] !== prev.current[k])
-//if (changed.length) console.log('App rendered, changed:', changed)
-prev.current = now
+
 
 useEffect(() => {
-  let lastR = 0, lastA = 0
-  const id = setInterval(() => {
-    const r = renderCount.current, a = addCount.current
-    if (r !== lastR || a !== lastA) {
-   //   console.log(`last second: ${a - lastA} adds, ${removeCount.current} removes total, ${r - lastR} renders`)
-    }
-    lastR = r
-    lastA = a
-  }, 1000)
-  return () => clearInterval(id)
+  if (!map) return
+
+
+const onBuildingClick = async (e: any) => {
+const hit = map.queryRenderedFeatures(e.point, { layers: ['3d-buildings'] })[0]
+  if (!hit) return
+const popup = new mapboxgl.Popup()
+  .setLngLat(e.lngLat)
+  .setText('Looking up address...')
+  .addTo(map)
+
+const { lng, lat } = e.lngLat
+const url =
+  `https://api.mapbox.com/search/geocode/v6/reverse` +
+  `?longitude=${lng}&latitude=${lat}&types=address` +
+ `&access_token=${MAPBOX_TOKEN}`
+const res = await fetch(url)
+const data = await res.json()
+const address = data.features?.[0]?.properties?.full_address
+
+popup.setText(address ?? 'No address found')
+
+
+saveClickedBuilding({
+  building_key: buildingKey(hit),
+  lng,
+  lat,
+  height: Number(hit.properties?.height) || null,
+  address: address ?? null,
+})
+}
+map.on('click', onBuildingClick)
+
+  return () => {
+  map.off('click', onBuildingClick)
+  }
+
+}, [map])
+
+
+
+
+useEffect(() => {
+  if (!map) return
+  let markers: mapboxgl.Marker[] = []
+  let cancelled = false
+
+  loadClickedBuildings().then((rows) => {
+    if (cancelled) return
+    console.log('my saved buildings', rows)
+    markers = rows.map((r) => {
+  const marker = new mapboxgl.Marker()
+    .setLngLat([r.lng, r.lat])
+    .setPopup(
+      new mapboxgl.Popup({ closeOnClick: false, closeButton: false, offset: 25 })
+        .setText(`Clicked at ${new Date(r.created_at).toLocaleString()}`)
+    )
+    .addTo(map)
+  marker.togglePopup() // open it now
+  return marker
+})
+
+  })
+
+  return () => {
+    cancelled = true
+    markers.forEach((m) => m.remove())
+  }
+}, [map])
+
+
+
+const renderCount = useRef(0)
+renderCount.current++
+
+const prev = useRef<any>({})
+
+
+
+
+useEffect(() => {
+  const o = mapboxgl.MercatorCoordinate.fromLngLat([-73.9857, 40.7484], 0)
+  const s = o.meterInMercatorCoordinateUnits()
+  const p = new mapboxgl.MercatorCoordinate(o.x + 80 * s, o.y, 0).toLngLat()
+  console.log('new origin:', p.lng, p.lat)
 }, [])
 
 
@@ -277,15 +453,30 @@ function Probe() {
 }
 
 
-const { perfVisible } = useControls({
-    perfVisible: true
+const { perfVisible, effect } = useControls({
+  perfVisible: false,
+  effect: {
+    value: 'none',
+    options: ['none', 'noise', 'glitch', 'vignette', 'tone mapping'],
+  },
 })
+const crossRotation = useRef(0)
 
+// e.g. keep the long arm pointing where the map camera faces:
+useEffect(() => {
+  if (!map) return
+  const sync = () => { crossRotation.current = -(map.getBearing() * Math.PI) / 180 }
+  sync()
+  map.on('rotate', sync)
+  return () => { map.off('rotate', sync) }
+}, [map])
 
 
 
   return (
-    <Map maxPitch={85}
+
+    <>
+    <Map preserveDrawingBuffer maxPitch={85}
       
       mapboxAccessToken={TOKEN}
       initialViewState={{ longitude: ORIGIN[0], latitude: ORIGIN[1], zoom: 17.5, pitch: 55 }}
@@ -301,31 +492,33 @@ addSky(e.target)
 
 
 <LoadingOverlay loaded={!!map} />
-
-<button
-  onClick={() => setFirstPerson((v) => !v)}
-  style={{ position: 'absolute', top: 40, right: 10, zIndex: 1 }}
->
-  {firstPerson ? 'Exit first person' : 'First person'}
-</button>
+{map && effect !== 'none' && <PostFX map={map} effect={effect} />}
 
 
 { /* <Compass map={map} /> */}
+<div style={{ position: 'absolute', top: 10, right: 300, zIndex: 1, display: 'flex', gap: 8 }}>
   <input
-        placeholder="lng, lat"
-        onKeyDown={(e) => {
-          if (e.key !== 'Enter') return
-          const [lng, lat] = e.currentTarget.value.split(',').map(Number)
-          if (!isNaN(lng) && !isNaN(lat)) jumpTo(lng, lat)
-        }}
-        style={{ position: 'absolute', top: 10, right: 10, zIndex: 1 }}
-      />
+    placeholder="lng, lat"
+    onKeyDown={(e) => {
+      if (e.key !== 'Enter') return
+      const [lng, lat] = e.currentTarget.value.split(',').map(Number)
+      if (!isNaN(lng) && !isNaN(lat)) jumpTo(lng, lat)
+    }}
+  />
+  <button onClick={() => setFirstPerson((v) => !v)}>
+    {firstPerson ? 'Exit first person' : 'First person'}
+  </button>
+</div>
+
 <Canvas
   longitude={ORIGIN[0]}
   latitude={ORIGIN[1]}
   shadows
   frameloop={perfVisible ? 'always' : 'demand'}
 >
+
+
+
   {perfVisible && <Perf position="top-left" />}
  {ready && (
     <Coordinates key={origin.join(',')} longitude={origin[0]} latitude={origin[1]}>
@@ -338,7 +531,7 @@ addSky(e.target)
 
             <BuildingColliders
               map={map}
-              origin={ORIGIN}
+          
               project={project_}
               radius={250}
               onReady={(m) => {
@@ -346,41 +539,25 @@ console.log('onReady called')
 
                 managerRef.current = m
 
-                m.on('add', (h) => {
-  addCount.current++
+                
 
-                  const t = h.body.translation()
-                  setShown((s) => [
-                    ...s,
-                    {
-                      key: h.key,
-                      x: t.x,
-                      z: t.z,
-                      vertices: h.collider.vertices(),
-                      indices: h.collider.indices()!,
-                    },
-                  ])
-  //console.log('added', h.key, 'height', h.height, 'triangles', h.triangles, 'at', h.body.translation())
 
-                })
 
-                m.on('remove', (h) => {
-  removeCount.current++
 
-                  setShown((s) => s.filter((b) => b.key !== h.key))
-                })
+
+
+
+
+
+
+
+
               }}
             />
 
-            {shown.map((b) => (
-              <mesh key={b.key} position={[b.x, 0, b.z]}>
-                <bufferGeometry>
-                  <bufferAttribute attach="attributes-position" args={[b.vertices, 3]} />
-                  <bufferAttribute attach="index" args={[b.indices, 1]} />
-                </bufferGeometry>
-                <meshBasicMaterial color="lime" wireframe />
-              </mesh>
-            ))}
+      
+
+<StepCounter />
 
 <Character
   managerRef={managerRef}
@@ -388,14 +565,27 @@ console.log('onReady called')
   map={map}
   followCamera={firstPerson}
 />
-
+<CrossOverlay
+  bodyRef={characterBodyRef}
+  managerRef={managerRef}
+  rotationRef={crossRotation}
+  halfWidth={2}
+  radius={1}
+/>
 <FirstPersonCamera map={map} body={characterBodyRef} origin={origin} active={firstPerson} debug />
 
           </Physics>
         </Suspense>
   </Coordinates>
   )}
+
+
+
+
       </Canvas>
     </Map>
+
+
+  </>
   )
 }
