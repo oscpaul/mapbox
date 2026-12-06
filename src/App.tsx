@@ -15,7 +15,6 @@ import { useFrame } from '@react-three/fiber'
 
 
 
-import { useControls } from 'leva'
 
 import mapboxgl from 'mapbox-gl'
 
@@ -24,6 +23,17 @@ import { Canvas as FiberCanvas, useThree } from '@react-three/fiber'
 import { EffectComposer, Noise, Glitch, Vignette, ToneMapping } from '@react-three/postprocessing'
 import { BlendFunction, GlitchMode, ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
+
+
+import CheckpointMarkers, { type Checkpoint } from './components/CheckpointMarkers'
+
+import { useControls, button } from 'leva'      // add `button` to your existing leva import
+import Autopilot from './components/Autopilot'
+
+import { findIntersections } from './findIntersections'
+
+
+
 
 function MapQuad({ map }: { map: MapboxMap }) {
   const invalidate = useThree((s) => s.invalidate)
@@ -107,8 +117,16 @@ function add3DBuildings(map: MapboxMap) {
       type: 'fill-extrusion',
       minzoom: 15,
       paint: {
-        'fill-extrusion-color': '#e8e4dc',
-        'fill-extrusion-height': ['get', 'height'],
+
+        
+'fill-extrusion-color': [
+  'interpolate', ['linear'], ['coalesce', ['feature-state', 'glow'], 0],
+  0, '#e8e4dc',
+  0.6, '#ffffff',
+  1, '#ffd27a',
+],
+
+'fill-extrusion-height': ['get', 'height'],
         'fill-extrusion-base': ['get', 'min_height'],
         'fill-extrusion-opacity': 0.9,
       },
@@ -223,7 +241,7 @@ function StepCounter() {
   useFrame(() => { frames.current++ })
   useEffect(() => {
     const id = setInterval(() => {
-      console.log(`physics steps/sec: ${steps.current}  frames/sec: ${frames.current}`)
+    //  console.log(`physics steps/sec: ${steps.current}  frames/sec: ${frames.current}`)
       steps.current = 0
       frames.current = 0
     }, 1000)
@@ -256,6 +274,10 @@ const project_ = useCallback(([lng, lat]: [number, number]): [number, number] =>
     )
     return [x, z]
   }, [origin])
+
+
+
+
 
 
 const characterBodyRef = useRef<RapierRigidBody | null>(null)
@@ -333,6 +355,12 @@ useEffect(() => {
 
 if (!hit) return
 
+
+console.log('CLICK hit.id =', hit.id)
+if (hit.id != null) setClickedIds((prev) => [...prev, hit.id!])
+
+
+
 new mapboxgl.Popup()
   .setLngLat(e.lngLat)
 .setText(`Height: ${hit.properties?.height} meters`)
@@ -364,6 +392,7 @@ useEffect(() => {
 const onBuildingClick = async (e: any) => {
 const hit = map.queryRenderedFeatures(e.point, { layers: ['3d-buildings'] })[0]
   if (!hit) return
+
 const popup = new mapboxgl.Popup()
   .setLngLat(e.lngLat)
   .setText('Looking up address...')
@@ -407,6 +436,11 @@ useEffect(() => {
 
   loadClickedBuildings().then((rows) => {
     if (cancelled) return
+
+console.log('saved building_keys:', rows.map((r) => r.building_key))
+setClickedIds((prev) => [...prev, ...rows.map((r) => r.building_key)])
+
+
     console.log('my saved buildings', rows)
     markers = rows.map((r) => {
   const marker = new mapboxgl.Marker()
@@ -453,8 +487,10 @@ function Probe() {
 }
 
 
-const { perfVisible, effect } = useControls({
+const { perfVisible, effect,alwaysAnimate  } = useControls({
   perfVisible: false,
+alwaysAnimate: false, 
+'record run': button(() => startRunRef.current()),
   effect: {
     value: 'none',
     options: ['none', 'noise', 'glitch', 'vignette', 'tone mapping'],
@@ -470,6 +506,92 @@ useEffect(() => {
   map.on('rotate', sync)
   return () => { map.off('rotate', sync) }
 }, [map])
+
+
+
+
+
+
+const [checked, setChecked] = useState(0)
+const [clickedIds, setClickedIds] = useState<(string | number)[]>([])
+
+
+
+
+
+
+
+
+
+
+const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([])
+
+useEffect(() => {
+  if (!map || !ready) return
+  const run = () => {
+    const spots = findIntersections(map, project_, { maxDist: 120, max: 6 })
+    console.log('intersections found:', spots)
+    setCheckpoints(spots.map((xz, i) => ({ id: `x${i}`, xz })))
+  }
+  if (map.loaded()) run()
+  else map.once('idle', run)
+}, [map, ready, project_])
+
+
+
+
+const [runKey, setRunKey] = useState(0)
+const [autopilot, setAutopilot] = useState(false)
+const recorder = useRef<MediaRecorder | null>(null)
+
+// spots the capsule will walk to, in list order
+const targets = useMemo(() => checkpoints.map((p) => p.xz!), [checkpoints])
+
+const startRecording = () => {
+  if (!map || recorder.current) return
+  const stream = map.getCanvas().captureStream(30)
+  const mime = ['video/webm;codecs=vp9', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m))
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 })
+  const chunks: Blob[] = []
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }
+  rec.onstop = () => {
+    const url = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'checkpoint-run.webm'
+    a.click()
+    URL.revokeObjectURL(url)
+    recorder.current = null
+  }
+  rec.start()
+  recorder.current = rec
+}
+
+const startRun = () => {
+ 
+  setRunKey((k) => k + 1)        // rebuilds the checkpoints so they're unvisited again
+  startRecording()
+  setAutopilot(true)
+}
+
+const onRunFinished = () => {
+  setTimeout(() => {           // let the last splash play out
+    recorder.current?.stop()
+    setAutopilot(false)
+  }, 2500)
+}
+
+// Leva's button would remember an old startRun, so always call the newest one
+const startRunRef = useRef(startRun)
+startRunRef.current = startRun
+
+
+
+
+
+
+
+
 
 
 
@@ -509,6 +631,8 @@ addSky(e.target)
     {firstPerson ? 'Exit first person' : 'First person'}
   </button>
 </div>
+
+
 
 <Canvas
   longitude={ORIGIN[0]}
@@ -572,6 +696,30 @@ console.log('onReady called')
   halfWidth={2}
   radius={1}
 />
+
+
+<Autopilot
+  bodyRef={characterBodyRef}
+  map={map}
+  targets={targets}
+  enabled={autopilot}
+  onFinished={onRunFinished}
+/>
+
+<CheckpointMarkers
+points={checkpoints}
+key={runKey}
+  bodyRef={characterBodyRef}
+  map={map}
+  project={project_}
+  managerRef={managerRef}
+  clickedIds={clickedIds}
+  lightRadius={40}
+  onEnter={() => setChecked((c) => c + 1)}
+alwaysAnimate={alwaysAnimate}
+/>
+
+
 <FirstPersonCamera map={map} body={characterBodyRef} origin={origin} active={firstPerson} debug />
 
           </Physics>

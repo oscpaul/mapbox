@@ -18,7 +18,6 @@ type Props = {
 
 export default function Character({ managerRef, bodyRef, map, followCamera }: Props) {
 const invalidate = useThree((s) => s.invalidate)
-const body = useRef<RapierRigidBody>(null)
  const keys = useRef({ forward: false, back: false, left: false, right: false })
 
 

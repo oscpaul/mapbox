@@ -70,6 +70,8 @@ interface Candidate {
   d2: number
 }
 
+
+
 function equirect(origin: LngLat): (p: LngLat) => [number, number] {
   const mLat = 111_320
   const mLng = 111_320 * Math.cos((origin[1] * Math.PI) / 180)
@@ -295,6 +297,31 @@ update(force = false): { added: number; removed: number } {
     this.listeners[event].add(fn)
     return () => this.listeners[event].delete(fn)
   }
+
+
+
+
+/** Buildings from the loaded tiles whose nearest wall is within `radius` metres of (x, z). */
+nearbyFootprints(x: number, z: number, radius: number) {
+  if (this.disposed || !this.map.getSource(this.sourceId)) return []
+  if (!this.index) this.buildIndex()
+  const out: { featureId: string | number | null; distance: number }[] = []
+  for (const e of this.index!) {
+    if (dist2(e.bounds, x, z) > radius * radius) continue // cheap bounds test first
+    const ring = e.polygon[0].map((p) => this.project([p[0], p[1]]))
+    let d = Infinity
+    for (let i = 0; i < ring.length - 1; i++) {
+      const [ax, az] = ring[i], [bx, bz] = ring[i + 1]
+      const dx = bx - ax, dz = bz - az
+      const l2 = dx * dx + dz * dz
+      const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0
+      d = Math.min(d, Math.hypot(x - (ax + t * dx), z - (az + t * dz)))
+    }
+    if (d <= radius) out.push({ featureId: e.featureId, distance: d })
+  }
+  return out
+}
+
 
   // ---- internals ---------------------------------------------------------
 
