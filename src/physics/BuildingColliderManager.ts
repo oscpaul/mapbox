@@ -509,58 +509,61 @@ for (const e of this.index!) {
 
 
 
+private add(c: Candidate): boolean {
 
-  private add(c: Candidate): boolean {
-    const cx = (c.bounds.minX + c.bounds.maxX) / 2
-    const cz = (c.bounds.minZ + c.bounds.maxZ) / 2
+  const cx = (c.bounds.minX + c.bounds.maxX) / 2
+  const cz = (c.bounds.minZ + c.bounds.maxZ) / 2
 
-    // Vertices relative to the body origin keeps float32 precision good far from the scene origin.
-    const rings: Ring[] = c.polygon.map((ring) =>
-      ring.map((p): [number, number] => {
-        const [x, z] = this.project([p[0], p[1]])
-        return [x - cx, z - cz]
-      }),
-    )
+ const rings: Ring[] = c.polygon.map((ring) =>
+    ring.map((p): [number, number] => {
+      const [x, z] = this.project([p[0], p[1]])
+      return [x - cx, z - cz]
+    }),
+  )
+const mesh = extrudePolygon(rings, c.base, c.height)
+if (!mesh) {
+  this.rejected.add(c.key)
+  return false
+}
 
-    const mesh = extrudePolygon(rings, c.base, c.height)
-    if (!mesh) {
-      this.rejected.add(c.key)
-      return false
-    }
+let body: RapierNS.RigidBody | null = null
+let handle: BuildingHandle
+try {
+const collider = this.world.createCollider(
+  this.RAPIER.ColliderDesc.trimesh(mesh.vertices, mesh.indices),
+  body,
+)
 
-    let body: RapierNS.RigidBody | null = null
-    try {
-      body = this.world.createRigidBody(this.RAPIER.RigidBodyDesc.fixed().setTranslation(cx, 0, cz))
-      const collider = this.world.createCollider(
-        this.RAPIER.ColliderDesc.trimesh(mesh.vertices, mesh.indices),
-        body,
-      )
-      const handle: BuildingHandle = {
-        key: c.key,
-        featureId: c.featureId,
-        body,
-        collider,
-  mesh,                 
-        bounds: c.bounds,
-        height: c.height,
-        base: c.base,
-        triangles: mesh.indices.length / 3,
+
+const handle: BuildingHandle = {
+  key: c.key,
+  featureId: c.featureId,
+  body,
+  collider,
+  mesh,
+  bounds: c.bounds,
+  height: c.height,
+  base: c.base,
+  triangles: mesh.indices.length / 3,
+}
+}
+catch (err) {
+if (body) {
+      try { this.world.removeRigidBody(body)
+      } catch {
+        // ignore
       }
-      this.handles.set(c.key, handle)
-      this.byCollider.set(collider.handle, handle)
-      this.emit('add', handle)
-      return true
-    } catch (err) {
-      if (body) {
-        try {
-          this.world.removeRigidBody(body)
-        } catch {
-          /* ignore */
-        }
-      }
-      this.rejected.add(c.key)
-      console.warn('[BuildingColliderManager] skipped a footprint', c.key, err)
-      return false
-    }
+ }
+    this.rejected.add(c.key)
+    console.warn('[BuildingColliderManager] skipped a footprint', c.key, err)
+    return false
   }
+this.handles.set(c.key, handle)
+this.byCollider.set(handle.collider.handle, handle)
+this.emit('add', handle)
+
+
+return true
+
+
 }

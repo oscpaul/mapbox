@@ -314,7 +314,7 @@ useEffect(() => {
 
 
 useEffect(() => {
-  const t = setTimeout(() => console.log('App ref', characterBodyRef.current), 2000)
+//  const t = setTimeout(() => console.log('App ref', characterBodyRef.current), 2000)
   return () => clearTimeout(t)
 }, [])
 
@@ -437,11 +437,12 @@ useEffect(() => {
   loadClickedBuildings().then((rows) => {
     if (cancelled) return
 
-console.log('saved building_keys:', rows.map((r) => r.building_key))
+//console.log('saved building_keys:', rows.map((r) => r.building_key))
 setClickedIds((prev) => [...prev, ...rows.map((r) => r.building_key)])
 
 
     console.log('my saved buildings', rows)
+console.log(rows.map((r) => [r.lng, r.lat]))
     markers = rows.map((r) => {
   const marker = new mapboxgl.Marker()
     .setLngLat([r.lng, r.lat])
@@ -529,7 +530,9 @@ const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([])
 useEffect(() => {
   if (!map || !ready) return
   const run = () => {
-    const spots = findIntersections(map, project_, { maxDist: 120, max: 6 })
+    //const spots = findIntersections(map, project_, { maxDist: 120, max: 6 })
+    const spots = findIntersections(map, project_)
+
     console.log('intersections found:', spots)
     setCheckpoints(spots.map((xz, i) => ({ id: `x${i}`, xz })))
   }
@@ -697,14 +700,7 @@ console.log('onReady called')
   radius={1}
 />
 
-
-<Autopilot
-  bodyRef={characterBodyRef}
-  map={map}
-  targets={targets}
-  enabled={autopilot}
-  onFinished={onRunFinished}
-/>
+<Autopilot targets={targets} enabled={autopilot} onFinished={onRunFinished} bodyRef={characterBodyRef}/>
 
 <CheckpointMarkers
 points={checkpoints}
